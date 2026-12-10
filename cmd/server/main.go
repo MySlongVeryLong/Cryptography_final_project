@@ -1,40 +1,51 @@
 package main
 
 import (
-	
-	"fmt"
+	"errors"
+	"log"
 	"net/http"
-	"encoding/json"
+	"os"
+	"time"
+
+	"jwt-demo/internal/handler"
+	"jwt-demo/internal/middleware"
 )
 
-func homeHandler(w http.ResponseWriter, r *http.Request){
-	
-	fmt.Fprintln(w,"Hello from /")
-}
-
-func registerHandler(w http.ResponseWriter, r *http.Request){
-
-	fmt.Fprintln(w, " Hello from register")
-	
-}
-
-func loginHandler(w http.ResponseWriter, r *http.Request){
-	
-	fmt.Fprintln(w, "Hell from login")
-}
-
 func main() {
+	username, err := requiredEnv("DEMO_USERNAME")
+	if err != nil {
+		log.Fatal(err)
+	}
+	password, err := requiredEnv("DEMO_PASSWORD")
+	if err != nil {
+		log.Fatal(err)
+	}
+	secret, err := requiredEnv("JWT_SECRET")
+	if err != nil {
+		log.Fatal(err)
+	}
+	if len(secret) < 32 {
+		log.Fatal("JWT_SECRET must be at least 32 bytes")
+	}
 
-  http.HandleFunc("/", homeHandler)
-  http.HandleFunc("/register", registerHandler)
-  http.HandleFunc("/login", loginHandler)
+	api := handler.NewAPI(username, password, []byte(secret), 15*time.Minute)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/login", api.Login())
+	mux.Handle("GET /api/profile", middleware.RequireToken([]byte(secret), api.Profile()))
 
-  fmt.Println("Server running on port:8080")
+	server := &http.Server{
+		Addr:              ":8080",
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	log.Println("JWT demo listening on :8080")
+	log.Fatal(server.ListenAndServe())
+}
 
-  err := http.ListenAndServe(":8080", nil)
-
-  if err != nil {
-	
-	  fmt.Println("Error starting server:", err)
-  }
+func requiredEnv(name string) (string, error) {
+	value, ok := os.LookupEnv(name)
+	if !ok || value == "" {
+		return "", errors.New(name + " must be set")
+	}
+	return value, nil
 }
