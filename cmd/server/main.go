@@ -9,36 +9,57 @@ import (
 
 	"jwt-demo/internal/handler"
 	"jwt-demo/internal/middleware"
+	"jwt-demo/internal/token"
 )
 
 func main() {
-	username, err := requiredEnv("DEMO_USERNAME")
+	userPassword, err := requiredEnv("DEMO_PASSWORD")
 	if err != nil {
 		log.Fatal(err)
 	}
-	password, err := requiredEnv("DEMO_PASSWORD")
+	adminPassword, err := requiredEnv("ADMIN_PASSWORD")
 	if err != nil {
 		log.Fatal(err)
-	}
-	secret, err := requiredEnv("JWT_SECRET")
-	if err != nil {
-		log.Fatal(err)
-	}
-	if len(secret) < 32 {
-		log.Fatal("JWT_SECRET must be at least 32 bytes")
 	}
 
-	api := handler.NewAPI(username, password, []byte(secret), 15*time.Minute)
+	vulnerable := os.Getenv("MODE") == "vulnerable"
+	var secret []byte
+	if !vulnerable {
+		value, err := requiredEnv("JWT_SECRET")
+		if err != nil {
+			log.Fatal(err)
+		}
+		if len(value) < 32 {
+			log.Fatal("JWT_SECRET must be at least 32 bytes")
+		}
+		secret = []byte(value)
+	}
+
+	users := []handler.User{
+		{Username: "student", Password: userPassword, Role: token.RoleUser},
+		{Username: "admin", Password: adminPassword, Role: token.RoleAdmin},
+	}
+	api := handler.NewAPI(users, secret, 15*time.Minute, vulnerable)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", api.Login())
-	mux.Handle("GET /api/profile", middleware.RequireToken([]byte(secret), api.Profile()))
+	mux.Handle("GET /api/profile", middleware.RequireToken(secret, vulnerable, api.Profile()))
+	mux.Handle("GET /api/admin", middleware.RequireToken(secret, vulnerable, api.Admin()))
+	mux.Handle("GET /", http.FileServer(http.Dir("web")))
 
+	addr := os.Getenv("ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	mode := "secure"
+	if vulnerable {
+		mode = "vulnerable"
+	}
 	server := &http.Server{
-		Addr:              ":8080",
+		Addr:              addr,
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	log.Println("JWT demo listening on :8080")
+	log.Printf("JWT demo (%s mode) listening on %s", mode, addr)
 	log.Fatal(server.ListenAndServe())
 }
 

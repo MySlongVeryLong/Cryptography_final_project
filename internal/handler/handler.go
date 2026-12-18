@@ -13,11 +13,17 @@ import (
 	"jwt-demo/internal/token"
 )
 
+type User struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+	Role     string `json:"role"`
+}
+
 type API struct {
-	username string
-	password string
-	secret   []byte
-	tokenTTL time.Duration
+	users      map[string]User
+	secret     []byte
+	tokenTTL   time.Duration
+	vulnerable bool
 }
 
 type loginRequest struct {
@@ -25,12 +31,16 @@ type loginRequest struct {
 	Password string `json:"password"`
 }
 
-func NewAPI(username, password string, secret []byte, tokenTTL time.Duration) *API {
+func NewAPI(users []User, secret []byte, tokenTTL time.Duration, vulnerable bool) *API {
+	byName := make(map[string]User, len(users))
+	for _, user := range users {
+		byName[user.Username] = user
+	}
 	return &API{
-		username: username,
-		password: password,
-		secret:   secret,
-		tokenTTL: tokenTTL,
+		users:      byName,
+		secret:     secret,
+		tokenTTL:   tokenTTL,
+		vulnerable: vulnerable,
 	}
 }
 
@@ -42,14 +52,24 @@ func (api *API) Login() http.HandlerFunc {
 			return
 		}
 
-		usernameOK := subtle.ConstantTimeCompare([]byte(request.Username), []byte(api.username))
-		passwordOK := subtle.ConstantTimeCompare([]byte(request.Password), []byte(api.password))
+		user, ok := api.users[request.Username]
+		usernameOK := 0
+		if ok {
+			usernameOK = subtle.ConstantTimeCompare([]byte(request.Username), []byte(user.Username))
+		}
+		passwordOK := subtle.ConstantTimeCompare([]byte(request.Password), []byte(user.Password))
 		if usernameOK != 1 || passwordOK != 1 {
 			http.Error(w, "invalid credentials", http.StatusUnauthorized)
 			return
 		}
 
-		rawToken, err := token.Issue(api.username, api.secret, api.tokenTTL)
+		var rawToken string
+		var err error
+		if api.vulnerable {
+			rawToken, err = token.IssueVulnerable(user.Username, user.Role)
+		} else {
+			rawToken, err = token.Issue(user.Username, user.Role, api.secret, api.tokenTTL)
+		}
 		if err != nil {
 			http.Error(w, "could not create session", http.StatusInternalServerError)
 			return
@@ -63,14 +83,30 @@ func (api *API) Login() http.HandlerFunc {
 
 func (api *API) Profile() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		username, ok := middleware.Username(r.Context())
+		identity, ok := middleware.Identity(r.Context())
 		if !ok {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		writeJSON(w, http.StatusOK, struct {
-			Username string `json:"username"`
-		}{Username: username})
+		writeJSON(w, http.StatusOK, identity)
+	})
+}
+
+func (api *API) Admin() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		identity, ok := middleware.Identity(r.Context())
+		if !ok {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if identity.Role != token.RoleAdmin {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{
+			"message":  "admin panel",
+			"username": identity.Username,
+		})
 	})
 }
 

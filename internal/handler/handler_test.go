@@ -12,9 +12,14 @@ import (
 	"jwt-demo/internal/middleware"
 )
 
+func testAPI(secret []byte, vulnerable bool) *API {
+	users := []User{{Username: "student", Password: "demo-password", Role: "user"}}
+	return NewAPI(users, secret, time.Minute, vulnerable)
+}
+
 func TestLoginCreatesSessionForProtectedProfile(t *testing.T) {
 	secret := []byte(strings.Repeat("s", 32))
-	api := NewAPI("student", "demo-password", secret, time.Minute)
+	api := testAPI(secret, false)
 	login := httptest.NewRecorder()
 	api.Login().ServeHTTP(login, httptest.NewRequest(
 		http.MethodPost,
@@ -36,27 +41,40 @@ func TestLoginCreatesSessionForProtectedProfile(t *testing.T) {
 	}
 
 	profile := httptest.NewRecorder()
-	protected := middleware.RequireToken(secret, api.Profile())
+	protected := middleware.RequireToken(secret, false, api.Profile())
 	request := httptest.NewRequest(http.MethodGet, "/api/profile", nil)
 	request.Header.Set("Authorization", "Bearer "+response.Token)
 	protected.ServeHTTP(profile, request)
 	if profile.Code != http.StatusOK {
 		t.Fatalf("profile status = %d, want %d", profile.Code, http.StatusOK)
 	}
-	if !strings.Contains(profile.Body.String(), `"username":"student"`) {
-		t.Fatalf("profile response = %q, want student username", profile.Body.String())
+	if !strings.Contains(profile.Body.String(), `"username":"student"`) ||
+		!strings.Contains(profile.Body.String(), `"role":"user"`) {
+		t.Fatalf("profile response = %q, want student/user", profile.Body.String())
 	}
 }
 
 func TestProfileRequiresValidToken(t *testing.T) {
 	secret := []byte(strings.Repeat("s", 32))
-	api := NewAPI("student", "demo-password", secret, time.Minute)
+	api := testAPI(secret, false)
 	profile := httptest.NewRecorder()
-	middleware.RequireToken(secret, api.Profile()).ServeHTTP(
+	middleware.RequireToken(secret, false, api.Profile()).ServeHTTP(
 		profile,
 		httptest.NewRequest(http.MethodGet, "/api/profile", nil),
 	)
 	if profile.Code != http.StatusUnauthorized {
 		t.Fatalf("profile status = %d, want %d", profile.Code, http.StatusUnauthorized)
+	}
+}
+
+func TestVulnerableAdminAcceptsForgedAdminRole(t *testing.T) {
+	api := testAPI(nil, true)
+	forged := "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJ1c2VybmFtZSI6InN0dWRlbnQiLCJyb2xlIjoiYWRtaW4ifQ."
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/admin", nil)
+	request.Header.Set("Authorization", "Bearer "+forged)
+	middleware.RequireToken(nil, true, api.Admin()).ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"username":"student"`) {
+		t.Fatalf("admin = %d %q, want forged admin role accepted", response.Code, response.Body.String())
 	}
 }
