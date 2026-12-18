@@ -7,18 +7,31 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-const issuer = "jwt-demo"
+const (
+	issuer    = "jwt-demo"
+	RoleUser  = "user"
+	RoleAdmin = "admin"
+)
 
 var ErrInvalidToken = errors.New("invalid token")
 
-type claims struct {
+type Identity struct {
 	Username string `json:"username"`
+	Role     string `json:"role"`
+}
+
+type claims struct {
+	Identity
 	jwt.RegisteredClaims
 }
 
-func Issue(username string, secret []byte, ttl time.Duration) (string, error) {
-	if username == "" {
-		return "", errors.New("username is required")
+func validRole(role string) bool {
+	return role == RoleUser || role == RoleAdmin
+}
+
+func Issue(username, role string, secret []byte, ttl time.Duration) (string, error) {
+	if username == "" || !validRole(role) {
+		return "", errors.New("username and valid role are required")
 	}
 	if len(secret) < 32 {
 		return "", errors.New("JWT secret must be at least 32 bytes")
@@ -29,7 +42,7 @@ func Issue(username string, secret []byte, ttl time.Duration) (string, error) {
 
 	now := time.Now()
 	tokenClaims := claims{
-		Username: username,
+		Identity: Identity{Username: username, Role: role},
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    issuer,
 			Audience:  jwt.ClaimStrings{"jwt-demo"},
@@ -41,9 +54,9 @@ func Issue(username string, secret []byte, ttl time.Duration) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, tokenClaims).SignedString(secret)
 }
 
-func Validate(raw string, secret []byte) (string, error) {
+func Validate(raw string, secret []byte) (Identity, error) {
 	if len(secret) < 32 {
-		return "", ErrInvalidToken
+		return Identity{}, ErrInvalidToken
 	}
 
 	tokenClaims := &claims{}
@@ -59,9 +72,10 @@ func Validate(raw string, secret []byte) (string, error) {
 		jwt.WithExpirationRequired(),
 		jwt.WithIssuedAt(),
 	)
-	if err != nil || parsed == nil || !parsed.Valid || tokenClaims.Username == "" {
-		return "", ErrInvalidToken
+	if err != nil || parsed == nil || !parsed.Valid || tokenClaims.Username == "" ||
+		!validRole(tokenClaims.Role) || tokenClaims.IssuedAt == nil {
+		return Identity{}, ErrInvalidToken
 	}
 
-	return tokenClaims.Username, nil
+	return tokenClaims.Identity, nil
 }
