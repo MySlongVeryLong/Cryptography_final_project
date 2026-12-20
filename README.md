@@ -43,6 +43,21 @@ secure implementation.
 The tokens are signed, not encrypted. Anyone can read the Base64URL payload;
 security depends on the signature and correct verification.
 
+### System Architecture
+
+```mermaid
+%%{init: {"flowchart": {"useMaxWidth": true}}}%%
+flowchart TB
+  C["Browser / curl / Python"] --> S["Go server<br/>cmd/server/main.go"]
+  S --> R["ServeMux"]
+  R --> L["POST /api/login"]
+  R --> A["/api/profile<br/>/api/admin"]
+  R --> P["GET /api/pubkey<br/>(confusion mode)"]
+  L --> I["handler.API<br/>Issue token by mode"]
+  A --> M["RequireToken<br/>verify by mode"]
+  P --> K["Public key PEM"]
+```
+
 ### Server Modes
 
 | Mode | Signing | Verification behavior |
