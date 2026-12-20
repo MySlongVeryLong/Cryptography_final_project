@@ -519,6 +519,9 @@ Vulnerable mode accepts it (`200`); secure mode rejects it (`401`).
 
 **Step 1: Log in and confirm access is forbidden**
 
+This returns the server's normal `RS256` token for `student` (`role: user`); it
+is not the forged token.
+
 ```fish
 curl -s -XPOST localhost:8082/api/login -H 'Content-Type: application/json' -d '{"username":"student","password":"demo"}'
 curl -i localhost:8082/api/admin -H "Authorization: Bearer <token>"
@@ -532,6 +535,10 @@ curl -s localhost:8082/api/pubkey -o public.pem
 ```
 
 **Step 3: Forge an admin token using only the public key**
+
+The RSA keypair is generated fresh on server start, so the forged token cannot
+be a fixed string. `forge_confusion.py` creates a new `HS256` token locally
+from `public.pem`; it is not returned by `/api/login`.
 
 Fish:
 
