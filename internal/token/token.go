@@ -1,7 +1,10 @@
 package token
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -27,6 +30,50 @@ type claims struct {
 
 func validRole(role string) bool {
 	return role == RoleUser || role == RoleAdmin
+}
+
+type header struct {
+	Alg string `json:"alg"`
+	Typ string `json:"typ"`
+}
+
+func b64(data []byte) string {
+	return base64.RawURLEncoding.EncodeToString(data)
+}
+
+// splitToken decodes the header; parts is [header, payload, signature].
+func splitToken(raw string) (header, []string, error) {
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 {
+		return header{}, nil, ErrInvalidToken
+	}
+	headerJSON, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return header{}, nil, ErrInvalidToken
+	}
+	var h header
+	if json.Unmarshal(headerJSON, &h) != nil {
+		return header{}, nil, ErrInvalidToken
+	}
+	return h, parts, nil
+}
+
+func decodeIdentity(encodedPayload string) (Identity, error) {
+	payloadJSON, err := base64.RawURLEncoding.DecodeString(encodedPayload)
+	if err != nil {
+		return Identity{}, ErrInvalidToken
+	}
+	var id Identity
+	if json.Unmarshal(payloadJSON, &id) != nil || id.Username == "" || !validRole(id.Role) {
+		return Identity{}, ErrInvalidToken
+	}
+	return id, nil
+}
+
+func tokenInput(alg, username, role string) string {
+	h, _ := json.Marshal(header{Alg: alg, Typ: "JWT"})
+	p, _ := json.Marshal(Identity{Username: username, Role: role})
+	return b64(h) + "." + b64(p)
 }
 
 func Issue(username, role string, secret []byte, ttl time.Duration) (string, error) {
