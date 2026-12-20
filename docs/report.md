@@ -253,6 +253,7 @@ sequenceDiagram
 | `internal/token/token_test.go` | Secure/vulnerable token tests |
 | `internal/token/algconfusion_test.go` | Algorithm-confusion tests |
 | `forge_confusion.py` | Standard-library Python script that forges the confusion token |
+| `forge_vulnerable.py` | Standard-library Python script that generates the Demo 1 forged tokens |
 | `web/` | Browser client for the demo |
 | `demo.md` | Step-by-step live demo walkthrough |
 | `docs/report.md` | This report |
@@ -263,7 +264,7 @@ sequenceDiagram
 
 ### 3.1 Languages, Libraries, and Dependencies
 
-- **Language:** Go 1.27.4 (`go.mod`), with a small Python 3 script for the attack demo.
+- **Language:** Go 1.27.4 (`go.mod`), with small Python 3 scripts for the attack demos.
 - **External Go library:** `github.com/golang-jwt/jwt/v5 v5.3.0` for the secure
   HS256 path.
 - **Go standard library:** `crypto/hmac`, `crypto/sha256`, `crypto/rsa`,
@@ -359,6 +360,12 @@ sequenceDiagram
 A standalone script using Python's standard library. It reads the public-key
 PEM file, creates an `HS256` header and an arbitrary payload, computes
 `HMAC-SHA256(public_key_pem, signing_input)`, and prints the forged JWT.
+
+#### `forge_vulnerable.py`
+
+Generates both Demo 1 tokens: the unsigned `alg: none` token (empty signature)
+and the weak-secret token signed with `HS256` using key `"secret"` and payload
+`{"username":"student","role":"admin","exp":1}`.
 
 ### 3.4 Cryptographic Implementation Summary
 
@@ -459,7 +466,7 @@ algorithm pinning.
 **Requirements:**
 
 - Go 1.27 or newer (project `go.mod` specifies `go 1.27.4`)
-- Python 3 (standard library only, for `forge_confusion.py`)
+- Python 3 (standard library only, for `forge_confusion.py` and `forge_vulnerable.py`)
 - `curl` or a browser for the demo
 - `openssl` optional (only for generating a random secret)
 
@@ -492,8 +499,22 @@ The browser client is available at `http://localhost:<port>/`.
 
 ### 4.3 Demo 1: Vulnerable Mode (`alg: none` and Weak Secret)
 
-Open `http://localhost:8081`, log in as `student` / `demo`, then run this in the
-browser console:
+Open `http://localhost:8081`, log in as `student` / `demo`. The Demo 1 tokens
+are forged locally by `forge_vulnerable.py` (they do not come from `/api/login`):
+
+```fish
+python3 forge_vulnerable.py
+```
+
+- **`alg: none` token**: encode header `{"alg":"none","typ":"JWT"}` and payload
+  `{"username":"student","role":"admin"}` as Base64URL without padding, join
+  them with a dot, and leave the signature empty: `header.payload.`
+- **Weak-secret token**: use header `{"alg":"HS256","typ":"JWT"}` and payload
+  `{"username":"student","role":"admin","exp":1}`, sign
+  `header.payload` with `HMAC-SHA256(key="secret")`, Base64URL-encode the
+  signature, and append it.
+
+Then run this in the browser console:
 
 ```js
 token = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJ1c2VybmFtZSI6InN0dWRlbnQiLCJyb2xlIjoiYWRtaW4ifQ.";
@@ -507,10 +528,10 @@ Expected results:
 
 The same forged token on secure mode (`http://localhost:8080`) returns `401`.
 
-Weak-secret token signed with `"secret"` and already expired:
+Weak-secret token signed with `"secret"` and already expired (`exp: 1`):
 
 ```text
-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6InN0dWRlbnQiLCJyb2xlIjoiYWRtaW4ifQ.vL3Wqrg8L7-IxHOUB2pmhhpvBP1sDyM2yhcgdOWiHZs
+eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6InN0dWRlbnQiLCJyb2xlIjoiYWRtaW4iLCJleHAiOjF9.nDhjbNCt0CHpxnyfyzuGzxnPKbhXKq9AI7ZB0bb2xFc
 ```
 
 Vulnerable mode accepts it (`200`); secure mode rejects it (`401`).
