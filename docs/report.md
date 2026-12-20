@@ -170,76 +170,72 @@ The server exposes:
 ### 2.1 System Architecture
 
 ```mermaid
-flowchart LR
-  Client[Browser / curl / Python script] -->|HTTP request| Server[Go HTTP server<br/>cmd/server/main.go]
-  Server --> Router[net/http ServeMux]
-  Router --> Login[POST /api/login]
-  Router --> Profile[GET /api/profile]
-  Router --> Admin[GET /api/admin]
-  Router --> PubKey[GET /api/pubkey]
-  Profile --> MW[middleware.RequireToken]
-  Admin --> MW
-  MW -->|secure mode| V1[token.Validate HS256]
-  MW -->|vulnerable mode| V2[token.ValidateVulnerable]
-  MW -->|confusion mode| V3[token.ValidateConfusable]
-  Login --> Handler[handler.API]
-  Handler -->|secure| T1[token.Issue HS256]
-  Handler -->|vulnerable| T2[token.IssueVulnerable]
-  Handler -->|confusion| T3[token.IssueRS256]
+%%{init: {"flowchart": {"useMaxWidth": true}}}%%
+flowchart TB
+  C["Browser / curl / Python"] --> S["Go server<br/>cmd/server/main.go"]
+  S --> R["ServeMux"]
+  R --> L["POST /api/login"]
+  R --> A["/api/profile<br/>/api/admin"]
+  R --> P["GET /api/pubkey<br/>(confusion mode)"]
+  L --> I["handler.API<br/>Issue token by mode"]
+  A --> M["RequireToken<br/>verify by mode"]
+  P --> K["Public key PEM"]
 ```
 
 ### 2.2 Login and Token Issuance Flow
 
 ```mermaid
+%%{init: {"sequence": {"useMaxWidth": true}}}%%
 sequenceDiagram
   participant U as User
-  participant H as handler.API
-  participant T as token package
-  U->>H: POST /api/login (username, password)
-  H->>H: Constant-time credential check
-  alt invalid credentials
-    H-->>U: 401 invalid credentials
-  else valid credentials
-    H->>T: Issue token according to mode
-    T-->>H: signed JWT
-    H-->>U: 200 {"token": "..."}
+  participant H as Handler
+  participant T as Token
+  U->>H: POST /api/login
+  H->>H: Verify credentials
+  alt Invalid credentials
+    H-->>U: 401 unauthorized
+  else Valid credentials
+    H->>T: Issue token (mode)
+    T-->>H: Signed JWT
+    H-->>U: 200 {"token":"..."}
   end
 ```
 
 ### 2.3 Token Verification and Authorization Flow
 
 ```mermaid
+%%{init: {"flowchart": {"useMaxWidth": true}}}%%
 flowchart TD
-  Start[Request with Authorization: Bearer token] --> MW[middleware.RequireToken]
-  MW --> Mode{Server mode}
-  Mode -->|secure| Sec[Pin HS256; verify HMAC; issuer; audience; exp; iat; role]
-  Mode -->|vulnerable| Vuln[Trust alg header; accept none or weak HS256; ignore exp]
-  Mode -->|confusion| Conf[Trust alg header; RS256 with public key or HS256 with public key as secret]
-  Sec -->|valid| Handler[Profile / Admin handler]
-  Vuln -->|valid| Handler
-  Conf -->|valid| Handler
-  Sec -->|invalid| Deny[401 unauthorized]
-  Vuln -->|invalid| Deny
-  Conf -->|invalid| Deny
-  Handler --> AdminCheck{/api/admin and role == admin?}
-  AdminCheck -->|yes| 200[200 admin panel]
-  AdminCheck -->|no| 403[403 forbidden]
+  Req["Bearer request"] --> MW["RequireToken"]
+  MW --> Mode{"MODE"}
+  Mode -->|secure| Sec["HS256<br/>+ claim checks"]
+  Mode -->|vulnerable| Vuln["none / weak HS256<br/>no expiry"]
+  Mode -->|confusion| Conf["trust alg<br/>public key as HMAC"]
+  Sec --> Valid{"valid?"}
+  Vuln --> Valid
+  Conf --> Valid
+  Valid -->|no| Deny["401"]
+  Valid -->|yes| H["Profile / Admin"]
+  H --> Role{"admin route?<br/>role=admin?"}
+  Role -->|no| 403["403"]
+  Role -->|yes| 200["200"]
 ```
 
 ### 2.4 Algorithm-Confusion Attack Flow
 
 ```mermaid
+%%{init: {"sequence": {"useMaxWidth": true}}}%%
 sequenceDiagram
   participant A as Attacker
-  participant S as Server (MODE=confusion)
-  A->>S: POST /api/login (student/demo)
-  S-->>A: RS256 token (role=user)
+  participant S as Server
+  A->>S: POST /api/login
+  S-->>A: RS256 token (user)
   A->>S: GET /api/pubkey
-  S-->>A: RSA public key PEM bytes
-  A->>A: Build alg=HS256 token with role=admin
-  A->>A: HMAC-SHA256(public_key_pem, signing_input)
-  A->>S: GET /api/admin with forged token
-  S->>S: ValidateConfusable trusts alg=HS256 and uses public PEM as HMAC key
+  S-->>A: Public key PEM
+  A->>A: Forge HS256 token (role=admin)
+  A->>A: HMAC-SHA256(public PEM)
+  A->>S: GET /api/admin
+  S->>S: Trust alg; PEM as HMAC key
   S-->>A: 200 admin panel
 ```
 

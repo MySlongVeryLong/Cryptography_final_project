@@ -1,1 +1,10 @@
-go.mod
+# Demo-generated files
+public.pem
+__pycache__/
+
+# Local archives
+*.tar
+*.tar.gz
+
+# OS files
+.DS_Store
