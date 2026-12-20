@@ -1,107 +1,202 @@
 # JWT Security Demo
 
-A tiny Go demo that shows how JWTs work, how weak checks let a normal user become admin, and how to fix them.
+A Go web application for demonstrating how JSON Web Tokens (JWTs) work, how
+common implementation mistakes allow privilege escalation, and how secure
+verification prevents those attacks.
 
-Two demo users exist:
+The project compares three server modes: a **secure** HS256 implementation, an
+intentionally **vulnerable** implementation, and an **algorithm-confusion**
+mode that demonstrates an `RS256 → HS256` public-key attack. It includes a
+browser demo, a command-line walkthrough, automated tests, and a full project
+report.
 
-| Username | Password env | Role |
+## Introduction
+
+JWTs are widely used for stateless authentication. A server signs a token
+containing claims such as `username` and `role`, and later verifies the
+signature before trusting those claims. The cryptographic primitives can be
+sound while the verifier logic is fatally flawed if it trusts attacker-controlled
+header fields, uses a weak secret, or skips required claim checks.
+
+This project implements a small login API with two users and protects an
+`/api/profile` endpoint and an admin-only `/api/admin` endpoint. By running the
+same API in different modes, you can see a normal `student` user become `admin`
+through JWT implementation bugs, then see the same attempts rejected by the
+secure implementation.
+
+## What This Project Demonstrates
+
+- Accepting unsigned tokens with `alg: none`
+- Signing tokens with a weak, guessable HMAC secret
+- Failing to validate token expiration
+- Algorithm confusion: forging an `HS256` token using an RSA public key as the HMAC secret
+- Secure HS256 verification with algorithm pinning and full claim validation
+
+## How It Works
+
+1. The client sends credentials to `POST /api/login`.
+2. The server validates the credentials and issues a signed JWT.
+3. The client sends the token in `Authorization: Bearer <token>`.
+4. Middleware verifies the token according to the active server mode and stores the verified identity in the request context.
+5. `/api/admin` checks that the verified role is `admin`.
+
+The tokens are signed, not encrypted. Anyone can read the Base64URL payload;
+security depends on the signature and correct verification.
+
+### Server Modes
+
+| Mode | Signing | Verification behavior |
 | --- | --- | --- |
-| `student` | `DEMO_PASSWORD` | `user` |
-| `admin` | `ADMIN_PASSWORD` | `admin` |
+| `secure` (default) | HS256 with a ≥32-byte secret | Pins HS256 and validates signature, issuer, audience, expiry, issued-at, username, and role |
+| `vulnerable` | Weak HS256 secret `"secret"` | Accepts `alg: none`, weak HS256, and ignores expiration |
+| `confusion` | RS256 with an RSA keypair | Trusts the token `alg` header; `HS256` tokens are verified using the RSA public key PEM as the HMAC secret |
 
-## Dependencies
+### Demo Users
 
-- Go 1.27+ (project `go.mod` uses Go 1.27.4)
-- `github.com/golang-jwt/jwt/v5 v5.3.0` (installed via `go mod download`)
+| Username | Password | Role |
+| --- | --- | --- |
+| `student` | value of `DEMO_PASSWORD` | `user` |
+| `admin` | value of `ADMIN_PASSWORD` | `admin` |
+
+## Project Structure
+
+```text
+cmd/server/main.go                  HTTP server and mode selection
+internal/handler/                   Login, profile, admin, and public-key handlers
+internal/middleware/                Bearer token check and verifier routing
+internal/token/token.go             Secure HS256 issue/validate and shared helpers
+internal/token/vuln.go              Intentionally vulnerable verifier
+internal/token/algconfusion.go      RSA keypair, RS256, and confusion attack/fix
+internal/token/*_test.go            Automated tests
+web/                                Browser demo client
+forge_confusion.py                  Python script for the confusion attack
+demo.md                             Step-by-step live demo guide
+docs/report.md                      Full cryptography project report
+```
+
+## Requirements
+
+- Go 1.27 or newer (`go.mod` specifies Go 1.27.4)
 - Python 3 (standard library only, for `forge_confusion.py`)
-- `curl` or a browser for the demo
+- `curl` and a browser for the demo
 
-## Installation / Setup
+Main Go dependency:
+
+- `github.com/golang-jwt/jwt/v5 v5.3.0`
+
+## Installation
 
 ```sh
-git clone git@github.com:MySlongVeryLong/Cryptography_final_project.git
+git clone https://github.com/MySlongVeryLong/Cryptography_final_project.git
 cd Cryptography_final_project
 go mod download
+```
+
+Verify the project builds and tests pass:
+
+```sh
 go test ./...
 ```
 
 ## Usage
 
-Run each server from the repository root. The `env` form works in fish, bash, and zsh:
+Run each server from the repository root. The `env` command form works in
+fish, bash, and zsh.
 
 ```sh
-# Secure mode on http://localhost:8080
+# Secure mode — http://localhost:8080
 env DEMO_PASSWORD=demo ADMIN_PASSWORD=admin-pass JWT_SECRET=demo-only-secret-at-least-32-bytes-long ADDR=:8080 go run ./cmd/server
 
-# Vulnerable mode on http://localhost:8081
+# Vulnerable mode — http://localhost:8081
 env MODE=vulnerable DEMO_PASSWORD=demo ADMIN_PASSWORD=admin-pass ADDR=:8081 go run ./cmd/server
 
-# Algorithm-confusion mode on http://localhost:8082
+# Algorithm-confusion mode — http://localhost:8082
 env MODE=confusion DEMO_PASSWORD=demo ADMIN_PASSWORD=admin-pass ADDR=:8082 go run ./cmd/server
 ```
 
-## Demo on the web
+In secure mode, `JWT_SECRET` is required and must be at least 32 bytes. The
+other modes do not require it.
 
-1. Open both URLs.
-2. In each tab log in as `student` / `demo`.
-3. Click **Get profile** → `{"username":"student","role":"user"}`.
-4. Click **Admin panel** → `403 forbidden`.
-5. In the vulnerable tab, open the browser console and run this forged `alg: none` token with `role: admin`:
+### Example Login
+
+```sh
+curl -s -X POST http://localhost:8080/api/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"student","password":"demo"}'
+```
+
+Response:
+
+```json
+{"token":"<JWT>"}
+```
+
+Use the token:
+
+```sh
+curl -s http://localhost:8080/api/profile \
+  -H "Authorization: Bearer <token>"
+```
+
+## Demo Guide
+
+### 1. Vulnerable mode (`alg: none`)
+
+Start vulnerable mode on port `8081`, open `http://localhost:8081`, log in as
+`student` / `demo`, then run this in the browser console:
 
 ```js
 token = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJ1c2VybmFtZSI6InN0dWRlbnQiLCJyb2xlIjoiYWRtaW4ifQ.";
 document.getElementById("profileBtn").click();
 ```
 
-6. Click **Get profile** in the vulnerable tab → `{"username":"student","role":"admin"}`.
-7. Click **Admin panel** in the vulnerable tab → `200 {"message":"admin panel","username":"student"}`.
-8. Repeat steps 5–7 in the secure tab → `401 unauthorized`.
+Click **Admin panel**: vulnerable mode accepts the unsigned token and returns
+`200 {"message":"admin panel","username":"student"}`. The same token on secure
+mode returns `401`.
 
-Weak-secret version of the same forged token (signed with `secret`, also expired):
+### 2. Algorithm confusion (`RS256 → HS256`)
 
-```text
-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6InN0dWRlbnQiLCJyb2xlIjoiYWRtaW4ifQ.vL3Wqrg8L7-IxHOUB2pmhhpvBP1sDyM2yhcgdOWiHZs
+Start confusion mode on port `8082`. Log in as `student` / `demo`, then:
+
+```fish
+# Fetch the RSA public key
+curl -s localhost:8082/api/pubkey -o public.pem
+
+# Forge an HS256 admin token using the public key as the HMAC secret
+set FORGED (python3 forge_confusion.py public.pem)
+
+# Replay the forged token
+curl -s localhost:8082/api/admin -H "Authorization: Bearer $FORGED"
 ```
 
-## Algorithm confusion (RS256 → HS256)
+Expected: `200 {"message":"admin panel","username":"student"}`.
 
-Confusion mode signs tokens with an RSA private key (`RS256`) and publishes the
-matching public key at `GET /api/pubkey`.
+In bash/zsh, use `FORGED=$(python3 forge_confusion.py public.pem)` instead of
+`set`.
 
-The bug: the verifier trusts the token's `alg` header. If an attacker changes
-it to `HS256`, the verifier uses the RSA public key as the HMAC secret. The
-attacker has that public key, so they can forge an `admin` token without the
-private key.
+The vulnerability works because the verifier trusts the token's `alg` header.
+When the header says `HS256`, it reuses the RSA public-key PEM bytes as the HMAC
+secret. The attacker has those public bytes, so they can compute the same
+signature without the private key. The fix, `ValidateRS256Strict`, pins the
+expected algorithm to `RS256`.
 
-- Vulnerable verifier: `ValidateConfusable` in `internal/token/algconfusion.go`.
-- Fix: `ValidateRS256Strict` pins the algorithm to `RS256`.
-- Tests: `go test ./internal/token/ -run AlgConfusion -v`.
+See [demo.md](demo.md) for the complete walkthrough and
+[docs/report.md](docs/report.md) for the cryptography report.
 
-Manual flow against `MODE=confusion`:
-
-1. Log in as `student` / `demo` and confirm `/api/admin` returns `403`.
-2. Fetch the public key: `curl -s localhost:8082/api/pubkey -o public.pem`.
-3. Forge an HS256 token with `role: admin` signed using `public.pem`:
-   ```fish
-   set FORGED (python3 forge_confusion.py public.pem)
-   ```
-   Bash/zsh: `FORGED=$(python3 forge_confusion.py public.pem)`
-4. Send it to `/api/admin` → `200 admin panel`:
-   ```fish
-   curl -s localhost:8082/api/admin -H "Authorization: Bearer $FORGED"
-   ```
-
-See `demo.md` for the full walkthrough and `docs/report.md` for the project report.
-
-The same forged token sent to secure mode returns `401`.
-
-## Run tests
+## Testing
 
 ```sh
 go test ./... -v
+go vet ./...
 ```
 
-The attack tests prove vulnerable mode accepts forged admin tokens, confusion
-mode accepts HS256 tokens signed with the RSA public key, and secure mode
-rejects forged roles, `alg: none`, expired tokens, modified signatures, and
-wrong secrets.
+The test suite includes 13 tests covering secure token validation, `alg: none`,
+weak-secret forgery, expiration, modified signatures, algorithm confusion, and
+HTTP handler behavior.
+
+## Security Notice
+
+The `vulnerable` and `confusion` modes are intentionally insecure and exist only
+for education. Never deploy them. The demo uses environment-provided credentials
+and an ephemeral RSA keypair, and does not include TLS, persistence, or key
+rotation.
