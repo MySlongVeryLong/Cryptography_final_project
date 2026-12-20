@@ -20,10 +20,10 @@ type User struct {
 }
 
 type API struct {
-	users      map[string]User
-	secret     []byte
-	tokenTTL   time.Duration
-	vulnerable bool
+	users    map[string]User
+	secret   []byte
+	tokenTTL time.Duration
+	mode     string
 }
 
 type loginRequest struct {
@@ -31,16 +31,16 @@ type loginRequest struct {
 	Password string `json:"password"`
 }
 
-func NewAPI(users []User, secret []byte, tokenTTL time.Duration, vulnerable bool) *API {
+func NewAPI(users []User, secret []byte, tokenTTL time.Duration, mode string) *API {
 	byName := make(map[string]User, len(users))
 	for _, user := range users {
 		byName[user.Username] = user
 	}
 	return &API{
-		users:      byName,
-		secret:     secret,
-		tokenTTL:   tokenTTL,
-		vulnerable: vulnerable,
+		users:    byName,
+		secret:   secret,
+		tokenTTL: tokenTTL,
+		mode:     mode,
 	}
 }
 
@@ -65,9 +65,12 @@ func (api *API) Login() http.HandlerFunc {
 
 		var rawToken string
 		var err error
-		if api.vulnerable {
+		switch api.mode {
+		case middleware.ModeVulnerable:
 			rawToken, err = token.IssueVulnerable(user.Username, user.Role)
-		} else {
+		case middleware.ModeConfusion:
+			rawToken, err = token.IssueRS256(user.Username, user.Role)
+		default:
 			rawToken, err = token.Issue(user.Username, user.Role, api.secret, api.tokenTTL)
 		}
 		if err != nil {
@@ -108,6 +111,21 @@ func (api *API) Admin() http.Handler {
 			"username": identity.Username,
 		})
 	})
+}
+
+// PublicKey serves the RSA public key in confusion mode, like a JWKS endpoint.
+func (api *API) PublicKey() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		pub, err := token.PublicKeyPEM()
+		if err != nil {
+			http.Error(w, "could not load public key", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-pem-file")
+		if _, err := w.Write(pub); err != nil {
+			log.Printf("write public key: %v", err)
+		}
+	}
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, destination any) error {

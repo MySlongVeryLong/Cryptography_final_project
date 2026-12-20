@@ -22,9 +22,18 @@ func main() {
 		log.Fatal(err)
 	}
 
-	vulnerable := os.Getenv("MODE") == "vulnerable"
+	mode := os.Getenv("MODE")
+	if mode == "" {
+		mode = middleware.ModeSecure
+	}
+	switch mode {
+	case middleware.ModeSecure, middleware.ModeVulnerable, middleware.ModeConfusion:
+	default:
+		log.Fatalf("MODE must be %q, %q, or %q", middleware.ModeSecure, middleware.ModeVulnerable, middleware.ModeConfusion)
+	}
+
 	var secret []byte
-	if !vulnerable {
+	if mode == middleware.ModeSecure {
 		value, err := requiredEnv("JWT_SECRET")
 		if err != nil {
 			log.Fatal(err)
@@ -39,20 +48,19 @@ func main() {
 		{Username: "student", Password: userPassword, Role: token.RoleUser},
 		{Username: "admin", Password: adminPassword, Role: token.RoleAdmin},
 	}
-	api := handler.NewAPI(users, secret, 15*time.Minute, vulnerable)
+	api := handler.NewAPI(users, secret, 15*time.Minute, mode)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", api.Login())
-	mux.Handle("GET /api/profile", middleware.RequireToken(secret, vulnerable, api.Profile()))
-	mux.Handle("GET /api/admin", middleware.RequireToken(secret, vulnerable, api.Admin()))
+	mux.Handle("GET /api/profile", middleware.RequireToken(secret, mode, api.Profile()))
+	mux.Handle("GET /api/admin", middleware.RequireToken(secret, mode, api.Admin()))
+	if mode == middleware.ModeConfusion {
+		mux.HandleFunc("GET /api/pubkey", api.PublicKey())
+	}
 	mux.Handle("GET /", http.FileServer(http.Dir("web")))
 
 	addr := os.Getenv("ADDR")
 	if addr == "" {
 		addr = ":8080"
-	}
-	mode := "secure"
-	if vulnerable {
-		mode = "vulnerable"
 	}
 	server := &http.Server{
 		Addr:              addr,
