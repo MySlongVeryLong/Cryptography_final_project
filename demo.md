@@ -73,9 +73,15 @@ The same forged token on secure mode (`http://localhost:8080`) returns `401`.
 
 **Step 1 — Log in as `student` and capture the normal token:**
 
+Use short lines so terminal paste/wrapping cannot break the command:
+
 ```fish
-set TOKEN (curl -s -XPOST localhost:8081/api/login -H 'Content-Type: application/json' -d '{"username":"student","password":"demo"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-curl -i localhost:8081/api/admin -H "Authorization: Bearer $TOKEN"
+set URL http://localhost:8081
+set DATA '{"username":"student","password":"demo"}'
+curl -s -XPOST $URL/api/login -H 'Content-Type: application/json' -d $DATA > /tmp/login.json
+set TOKEN (python3 -c 'import json;print(json.load(open("/tmp/login.json"))["token"])')
+echo $TOKEN
+curl -i $URL/api/admin -H "Authorization: Bearer $TOKEN"
 # 403 forbidden
 ```
 
