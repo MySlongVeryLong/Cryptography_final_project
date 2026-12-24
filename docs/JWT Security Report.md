@@ -253,10 +253,10 @@ sequenceDiagram
 | `internal/token/token_test.go` | Secure/vulnerable token tests |
 | `internal/token/algconfusion_test.go` | Algorithm-confusion tests |
 | `forge_confusion.py` | Standard-library Python script that forges the confusion token |
-| `forge_vulnerable.py` | Standard-library Python script that cracks the weak secret and forges an admin token |
+| `forge_vulnerable.py` | Standard-library Python script for `alg:none` token or weak-secret cracking + forging |
 | `web/` | Browser client for the demo |
 | `demo.md` | Step-by-step live demo walkthrough |
-| `docs/report.md` | This report |
+| `docs/JWT Security Report.md` | This report |
 
 ---
 
@@ -363,11 +363,14 @@ PEM file, creates an `HS256` header and an arbitrary payload, computes
 
 #### `forge_vulnerable.py`
 
-Simulates the weak-secret attack. Given a normal `student` JWT, it tries
-candidate secrets from a small wordlist, recomputes
-`HMAC-SHA256(candidate, header.payload)`, and compares it with the token
-signature. When the secret `"secret"` is recovered, it signs a new admin token
-with payload `{"username":"student","role":"admin","exp":1}`.
+Two modes:
+
+- `forge_vulnerable.py none` — builds the unsigned `alg: none` token with an admin payload.
+- `forge_vulnerable.py <student-jwt>` — tries candidate secrets from a wordlist,
+  recomputes `HMAC-SHA256(candidate, header.payload)`, compares it with the token
+  signature, and recovers `"secret"`. It prints the recovered secret to stderr
+  and the forged admin token (payload `{"username":"student","role":"admin","exp":1}`)
+  to stdout.
 
 ### 3.4 Cryptographic Implementation Summary
 
@@ -510,8 +513,9 @@ The browser client is available at `http://localhost:<port>/`.
 
 Encode header `{"alg":"none","typ":"JWT"}` and payload
 `{"username":"student","role":"admin"}` as Base64URL without padding, join
-them with a dot, and leave the signature empty: `header.payload.`. Run this in
-the browser console at `http://localhost:8081`:
+them with a dot, and leave the signature empty: `header.payload.`. Generate it
+with `python3 forge_vulnerable.py none`, or run this in the browser console at
+`http://localhost:8081`:
 
 ```js
 token = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJ1c2VybmFtZSI6InN0dWRlbnQiLCJyb2xlIjoiYWRtaW4ifQ.";
@@ -538,21 +542,21 @@ curl -i localhost:8081/api/admin -H "Authorization: Bearer $TOKEN"
    over the captured token's `header.payload`, and compares it with the token
    signature. The candidate `secret` matches, recovering the key.
 
-3. Use the recovered secret to sign a new admin token:
+3. Crack the secret and forge the admin token:
 
 ```fish
-python3 forge_vulnerable.py $TOKEN
-# recovered secret: secret
-# forged admin token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6InN0dWRlbnQiLCJyb2xlIjoiYWRtaW4iLCJleHAiOjF9.nDhjbNCt0CHpxnyfyzuGzxnPKbhXKq9AI7ZB0bb2xFc
+set FORGED (python3 forge_vulnerable.py $TOKEN)
+# prints to terminal: recovered secret: secret
 ```
 
-The forged payload is `{"username":"student","role":"admin","exp":1}`;
-its `exp` is in the past, but vulnerable mode ignores expiration.
+The script tries candidate secrets offline, recovers `secret`, and outputs the
+forged admin token into `FORGED`. The payload is
+`{"username":"student","role":"admin","exp":1}`; its `exp` is in the past,
+but vulnerable mode ignores expiration.
 
 4. Replay it:
 
 ```fish
-set FORGED (python3 forge_vulnerable.py $TOKEN | sed -n 's/^forged admin token: //p')
 curl -s localhost:8081/api/admin -H "Authorization: Bearer $FORGED"
 # {"message":"admin panel","username":"student"}  -> 200
 ```

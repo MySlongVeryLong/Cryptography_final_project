@@ -85,9 +85,9 @@ internal/token/algconfusion.go      RSA keypair, RS256, and confusion attack/fix
 internal/token/*_test.go            Automated tests
 web/                                Browser demo client
 forge_confusion.py                  Python script for the confusion attack
-forge_vulnerable.py                 Python script that cracks the weak secret and forges an admin token
+forge_vulnerable.py                 Python script for alg:none token or weak-secret cracking + forging
 demo.md                             Step-by-step live demo guide
-docs/report.md                      Full cryptography project report
+docs/JWT Security Report.md         Full cryptography project report
 ```
 
 ## Requirements
@@ -183,6 +183,12 @@ payload = base64url({"username":"student","role":"admin"})
 token   = header + "." + payload + "."
 ```
 
+Generate it with the script if you do not want to encode manually:
+
+```fish
+set NONE (python3 forge_vulnerable.py none)
+```
+
 Open `http://localhost:8081`, log in as `student` / `demo`, then run this in the
 browser console:
 
@@ -213,27 +219,21 @@ wordlist, recomputing the HMAC and comparing it with the token signature. When a
 candidate matches, the attacker has recovered the secret — here the weak secret
 `secret`. No further server requests are needed for this step.
 
-**Step 3 — Forge an admin token with the recovered secret:**
+**Step 3 — Crack the weak secret and forge an admin token:**
 
 ```fish
-python3 forge_vulnerable.py $TOKEN
+set FORGED (python3 forge_vulnerable.py $TOKEN)
+# prints to terminal: recovered secret: secret
 ```
 
-The script performs the dictionary attack and then signs a new payload with the
-recovered secret. Example output:
-
-```text
-recovered secret: secret
-forged admin token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6InN0dWRlbnQiLCJyb2xlIjoiYWRtaW4iLCJleHAiOjF9.nDhjbNCt0CHpxnyfyzuGzxnPKbhXKq9AI7ZB0bb2xFc
-```
-
-The forged payload is `{"username":"student","role":"admin","exp":1}`.
-Its expiry is in the past, but vulnerable mode ignores `exp` as well.
+The script performs the dictionary attack offline, prints the recovered secret,
+and outputs the forged admin token into `FORGED`. It signs payload
+`{"username":"student","role":"admin","exp":1}` with the recovered secret.
+The `exp` is in the past, but vulnerable mode ignores `exp` as well.
 
 **Step 4 — Replay the forged admin token:**
 
 ```fish
-set FORGED (python3 forge_vulnerable.py $TOKEN | sed -n 's/^forged admin token: //p')
 curl -s localhost:8081/api/admin -H "Authorization: Bearer $FORGED"
 # {"message":"admin panel","username":"student"}  -> 200
 ```
@@ -295,7 +295,7 @@ same signature without the private key. The fix, `ValidateRS256Strict`, pins
 the expected algorithm to `RS256`.
 
 See [demo.md](demo.md) for the complete walkthrough and
-[docs/report.md](docs/report.md) for the cryptography report.
+[docs/JWT Security Report.md](<docs/JWT Security Report.md>) for the cryptography report.
 
 ## Testing
 
